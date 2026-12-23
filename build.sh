@@ -11,8 +11,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleIdentifier</key><string>local.neteasekr.launcher</string>
 <key>CFBundleName</key><string>NetEaseMusic KO</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>10</string>
-<key>CFBundleShortVersionString</key><string>0.7.2</string>
+<key>CFBundleVersion</key><string>11</string>
+<key>CFBundleShortVersionString</key><string>0.8.0</string>
 <key>LSUIElement</key><true/>
 </dict></plist>
 PLIST

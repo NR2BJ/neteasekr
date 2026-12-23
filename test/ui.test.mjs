@@ -547,3 +547,55 @@ test('저장에 성공한 일반 FLAC만 전달하고 NCM, 암호화 작업, 권
   assert.equal(completed.info.album,'앨범');
   assert.ok(!JSON.stringify(completed).match(/privilege|private|flag/));
 });
+
+test('클라우드와 즐겨찾기 전환 시 메뉴·업로드 안내 및 링크만 번역',async t=>{
+  const {d,w}=setup('<main><a>已上传单曲</a><span>正在上传</span><b title="网盘容量">网盘容量</b><button>添加音乐</button></main>');
+  t.after(()=>w.close());
+  const main=d.querySelector('main');
+  assert.equal(main.textContent,'업로드한 곡업로드 중클라우드 용량음악 추가');
+  assert.equal(d.querySelector('b').title,'클라우드 용량');
+  main.innerHTML='<button>收藏专辑</button><button>已购专辑(3)</button><div class="title">关注的歌手请至<a href="#follow">我的主页-关注-歌手</a></div>';
+  const link=d.querySelector('a');
+  await tick();
+  assert.equal(main.textContent,'저장한 앨범구매한 앨범 (3)팔로우한 아티스트 보기 ·내 프로필 → 팔로우 → 아티스트');
+  assert.equal(link,d.querySelector('a'));
+  assert.equal(link.hash,'#follow');
+});
+
+test('추천과 차트는 제목과 숫자를 보존하며 안내 문구만 번역',async t=>{
+  const {d,w}=setup('<section id="page_pc_home"><div class="block-title">星星的雷达歌单</div><div data-testid="tid_playlistcard_hover"><div class="name"><span>每日推荐｜从「旅行」听起</span></div></div><div class="hover-content"><span class="name">从「喜欢」开启无限漫游</span></div><div class="title-wrap">民谣日推</div><span class="play-count">23.5万</span><span class="cmd-tag">超48%人收藏</span><b>每周四更新</b><i>每30分钟更新</i><div class="cmd-metacard-content"><div class="footer"><span class="voice-track">包含 「</span><a class="voice-track">旅行</a><span class="voice-track"></span></div></div></section>');
+  t.after(()=>w.close());
+  const tail=d.querySelector('.voice-track:last-child');
+  tail.append('」 等','3','首歌曲');
+  await tick();
+  assert.deepEqual([...d.querySelector('section').children].map(n=>n.textContent),[
+    '星星님의 취향 레이더','오늘의 추천 · 「旅行」부터 듣기','「喜欢」로 무한 믹스 시작','오늘의 포크 추천','23.5만','48% 이상이 저장','매주 목요일 업데이트','30분마다 업데이트','「旅行」 등 3곡 수록'
+  ]);
+  const cell=d.querySelector('.play-count');
+  cell.firstChild.data='1.3亿';
+  await tick();
+  assert.equal(cell.textContent,'1.3억');
+});
+
+test('분류와 같은 이름의 노래, 방송, 게시물, 별도 웹 문서는 원문 유지',t=>{
+  const {d,w}=setup('<div class="cmd-tabs-tab">旅行</div><div class="cmd-metacard-content"><span class="header" title="旅行">旅行</span><span class="title">快乐</span><span class="subtitle">音乐故事</span></div><span class="Names_abc"><a>官方</a></span><div class="rankRowCls_123"><b class="cmd-typography">新</b><span class="cmd-typography"><i class="cmd-typography">运动</i></span></div><div data-testid="tid_eventcard_message">放松</div><div data-testid="tid_playlistcard_hover"><p class="name">听过</p></div><div translate="no"><textarea placeholder="添加音乐"></textarea></div><webview>推荐</webview><iframe></iframe>');
+  t.after(()=>w.close());
+  assert.equal(d.body.textContent,'여행旅行快乐音乐故事官方신규运动放松听过推荐');
+  assert.equal(d.querySelector('.header').title,'旅行');
+  assert.equal(d.querySelector('textarea').placeholder,'添加音乐');
+  const frame=d.querySelector('iframe').contentDocument;
+  frame.body.innerHTML='<button>添加音乐</button>';
+  assert.equal(frame.body.textContent,'添加音乐');
+});
+
+test('주제별 추천의 사용자 이름과 기준 곡을 원문으로 유지',t=>{
+  const {d,w}=setup('<div class="block-title"><p>根据「喜欢」为你推荐</p></div><div class="new-home-style"><div class="Title_ab"><span>旅行的专属歌单</span></div></div><span>更新79首</span><span>网易云ACG&nbsp;VOCALOID榜</span><p class="song-name">根据「喜欢」为你推荐</p>');
+  t.after(()=>w.close());
+  assert.equal(d.body.textContent,'「喜欢」 기반 추천旅行님의 맞춤 플레이리스트79곡 업데이트넷이즈 보컬로이드 차트根据「喜欢」为你推荐');
+});
+
+test('내용이 바뀌는 맞춤 추천과 반응 수는 해당 영역에서만 번역',t=>{
+  const {d,w}=setup('<div class="block-title"><p>听过的歌手甲 为你定制</p></div><b class="cmd-tag">超71%人播放</b><b class="cmd-tag">万人评论</b><b class="cmd-tag">百万红心</b><p class="song-name">百万红心</p>');
+  t.after(()=>w.close());
+  assert.deepEqual([...d.body.children].map(el=>el.textContent),['최근 들은 歌手甲 맞춤 추천','71% 이상이 재생','댓글 1만','좋아요 100만','百万红心']);
+});
