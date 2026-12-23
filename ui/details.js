@@ -2,6 +2,7 @@ function missingSongs(ko, albumFallback) {
   'use strict';
   const fields = new Map([['未知歌曲','name'],['未知歌手','artists'],['未知专辑','album'],['00:00','duration'],['0:00','duration']]);
   const slots = new Map(), cache = new Map(), failed = new Map();
+  const downloads = new Set(), completed = [];
   const covers = new Map(), retryCover = new Map();
   let waiting, pending = [], timer;
 
@@ -38,10 +39,22 @@ function missingSongs(ko, albumFallback) {
       const playing = p.curPlaying;
       const track = row ? row.data : (p.currentTrack || playing?.track);
       if (row) {
-        if (!track || String(row.primaryValue) !== String(track.id) ||
-            String(track.privilege?.id) !== String(track.id) || !validId(track.id) ||
-            track.name || track.artists?.length || (field==='cover' && track.album?.picUrl)) return;
-        return String(track.id);
+        if (!track) return;
+        const primary = String(row.primaryValue);
+        const id = String(track.id ?? track.origin?.id);
+        if (!validId(id)) return;
+        // 다운로드한 곡의 제목 열은 곡 ID, 앨범 열은 track-곡ID 형식의 다운로드 키를 쓴다.
+        if (track.download && track.origin) {
+          const origin = track.origin;
+          const byTrack = primary===id && track.id!=null;
+          const byDownload = primary==='track-'+id && track.offlineId===primary;
+          if ((!byTrack && !byDownload) || track.type!=='track' || String(origin.id)!==id ||
+              (track.offlineId!=null && track.offlineId!=='track-'+id) ||
+              [track.privilege?.id,origin.privilege?.id].some(v=>v!=null && String(v)!==id) ||
+              origin.name || origin.artists?.length || (field==='cover' && origin.album?.picUrl)) return;
+        } else if (primary!==id || track.id==null || String(track.privilege?.id)!==id) return;
+        if (track.name || track.artists?.length || (field==='cover' && track.album?.picUrl)) return;
+        return id;
       }
       if (!playing && !p.currentTrack) continue;
       const type = p.resourceType || playing?.resourceType;
@@ -128,7 +141,7 @@ function missingSongs(ko, albumFallback) {
       covers.delete(box);
     }
     for (const [box, id] of wanted) {
-      const url = box.matches(largeCover) ? cache.get(id).cover.replace('?param=160y160','?param=800y800') : cache.get(id).cover;
+      const url = box.matches(largeCover) ? cache.get(id).cover.split('?')[0] : cache.get(id).cover;
       if (covers.has(box) || retryCover.get(url) > Date.now()) continue;
       const img = new Image();
       img.alt = '';
@@ -189,6 +202,14 @@ function missingSongs(ko, albumFallback) {
       }
     }
     const ids = new Set();
+    // 다운로드 대기열은 현재 화면에 없는 항목도 포함한다. 목록에서 조회한 정보도 재사용한다.
+    for (const job of downloads) {
+      for (const id of job.ids) {
+        if (cache.has(id)) job.ids.delete(id);
+        else if (ids.size<32) ids.add(id);
+      }
+      if (!job.ids.size) job.finish();
+    }
     const wanted = new Map();
     for (const [node, slot] of slots) {
       const {attr, field, base} = slot;
@@ -227,6 +248,10 @@ function missingSongs(ko, albumFallback) {
       if (cache.get(id)?.cover) wanted.set(box, id);
     }
     syncCovers(wanted);
+    if (waiting && completed.length) {
+      waiting({completed:completed.shift()});
+      waiting = null;
+    }
     sendAlbum();
     if (waiting && ids.size) {
       pending = Array.from(ids);
@@ -244,7 +269,10 @@ function missingSongs(ko, albumFallback) {
       }
       for (const id of pending) {
         if (result?.[id]?.name) cache.set(id, result[id]);
-        else failed.set(id, Date.now()+300000);
+        else {
+          failed.set(id, Date.now()+300000);
+          for (const job of downloads) job.ids.delete(id);
+        }
       }
       pending = [];
       return new Promise(resolve => {
@@ -282,6 +310,20 @@ function missingSongs(ko, albumFallback) {
     else el.append(node);
     if (watch(node)) slots.get(node).inserted = true;
   };
+  watch.completed = job=>{
+    completed.push(job);
+    reconcile();
+  };
+  watch.lookup = ids => new Promise(resolve=>{
+    const job = {ids:new Set(ids),finish() {
+      clearTimeout(deadline);
+      downloads.delete(job);
+      resolve(new Map(ids.map(id=>[id,cache.get(id)])));
+    }};
+    const deadline = setTimeout(job.finish, 9000);
+    downloads.add(job);
+    reconcile();
+  });
   watch.album = albumFallback(fiberOf,requestAlbum);
   return watch;
 }

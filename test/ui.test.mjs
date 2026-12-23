@@ -7,7 +7,7 @@ const dict = load('ko.txt');
 const code = '('+load('translate.js')+')';
 function setup(html, url='orpheus://orpheus/app.html#/playlist/123') {
   const {window:w} = new JSDOM(html, {url,runScripts:'outside-only'});
-  const run=()=>w.eval(code)(dict,w.eval('('+load('details.js')+')'),w.eval('('+load('album.js')+')'));
+  const run=()=>w.eval(code)(dict,w.eval('('+load('details.js')+')'),w.eval('('+load('album.js')+')'),w.eval('('+load('download.js')+')'));
   const ok=run();
   return {d:w.document,ok,run,w};
 }
@@ -282,7 +282,7 @@ test('펼친 재생 화면이 먼저 생성된 경우와 큰 표지, 다음 곡�
   await tick();
   assert.equal(d.querySelector('.two-line').textContent,'제목');
   assert.equal(d.querySelector('.artist a').textContent,'가수1');
-  assert.ok(images[0].src.endsWith('800y800'));
+  assert.equal(images[0].src,linkedSong.cover.split('?')[0]);
   images[0].onload();
   assert.ok(d.querySelector('.cover-area img'));
   props.curPlaying={trackId:'102',track:{id:102,name:'새 제목',artists:[{name:'새 가수'}],album:{picUrl:'원본'}}};
@@ -356,4 +356,194 @@ test('뒤로 가기에서 넷이즈가 이미 복원한 같은 앨범은 추가 
   const denied={error:{...failure.error,code:403}};
   assert.equal(await request(denied),denied);
   w.close();
+});
+
+test('다운로드 머리글과 상대 시간은 번역하고 같은 이름의 곡은 보존',async t=>{
+  const {w,d}=setup('<div>下载时间</div><div>降序</div><div class="td-completeTime">刚刚</div><h4 class="title ellipsis">昨天</h4>');
+  t.after(()=>w.close());
+  assert.equal(d.body.textContent,'다운로드 시간내림차순방금昨天');
+  for (const [zh,ko] of [['2分钟前','2분 전'],['3小时前','3시간 전'],['昨天17:46','어제 17:46'],['前天 09:00','그제 09:00']]){
+    d.querySelector('.td-completeTime').textContent=zh;
+    await tick();
+    assert.equal(d.querySelector('.td-completeTime').textContent,ko);
+  }
+});
+
+test('운영체제에 전달하는 다운로드 메뉴와 하위 메뉴에서 표시 문구만 번역',async t=>{
+  const {w,d}=setup('');
+  t.after(()=>w.close());
+  const calls=[];
+  const helper={popMenu(options){calls.push([this,options]); return 'native'}};
+  const modules={m:{},c:{17:{exports:{WindowHelper:helper}}}};
+  w.webpackJsonp=[];
+  w.webpackJsonp.push=function(entry){
+    const key=entry[2][0][0];
+    entry[1][key](null,null,modules);
+    return Array.prototype.push.call(this,entry);
+  };
+  d.body.innerHTML='<div id="topArea"></div><div class="vinyl-page-bar-wrapper"></div>';
+  await tick();
+  assert.equal(w.webpackJsonp.length,0);
+  const content=['播放','下一首播放','查看评论(236)','收藏','分享','复制链接','打开文件所在目录','删除下载'].map((text,i)=>({text,action_id:i}));
+  content.push({separator:true},{text:'排序',children:[{action_id:91,text:'升序'},{action_id:92,text:'播放(Enter)'},{text:'收藏'}]});
+  const opts={content,hotkey:{0:'Enter'},appMode:3};
+  assert.equal(helper.popMenu(opts),'native');
+  assert.deepEqual(content.slice(0,8).map(x=>x.text),['재생','다음에 재생','댓글 보기 (236)','저장','공유','링크 복사','파일 위치 열기','다운로드 삭제']);
+  assert.deepEqual(content.slice(0,8).map(x=>x.action_id),[0,1,2,3,4,5,6,7]);
+  assert.deepEqual(content[9],{text:'정렬',children:[{action_id:91,text:'오름차순'},{action_id:92,text:'재생(Enter)'},{text:'收藏'}]});
+  assert.deepEqual(calls,[[helper,opts]]);
+});
+
+test('다운로드 행은 권한 ID가 없어도 원곡과 일치할 때만 제목·표지·링크를 보완',async t=>{
+  const {requests,add,bridge}=coverFixture(t);
+  const rows=[101,102,103,104,105].map(add);
+  for(const {props} of rows){
+    const id=props.row.primaryValue;
+    props.row.data={type:'track',id,origin:{id,artists:[],privilege:{fee:1}},download:{state:4},privilege:{fee:1}};
+  }
+  rows[1].props.row.data.origin.id='900';
+  rows[2].props.row.data.privilege.id='900';
+  rows[3].props.row.data.type='voice';
+  rows[4].props.row.data.origin.name='원래 곡';
+  await tick();
+  assert.deepEqual(Array.from(await bridge.next(null)),['101']);
+  bridge.next({'101':{...linkedSong,...coverInfo}});
+  requests[0].onload();
+  assert.equal(rows[0].box.querySelector('img'),requests[0]);
+  assert.equal(rows[0].row.querySelector('h4').textContent,'제목');
+  assert.equal(rows[0].row.querySelectorAll('.neteasekr-links a').length,3);
+  for(const r of rows.slice(1)) assert.equal(r.row.querySelector('h4').textContent,'알 수 없는 곡');
+});
+
+test('다운로드 앨범 열에서 track- 접두사가 붙은 행 키와 원곡 ID를 대조',async t=>{
+  const {w,d}=setup('');
+  t.after(()=>w.close());
+  function albumCell(key,offlineId,id) {
+    const el=d.createElement('span');
+    el.textContent='未知专辑';
+    const data={offlineId,origin:{id,artists:[],privilege:{fee:1}},type:'track',download:{state:4}};
+    el.__reactFiber$test={return:{memoizedProps:{row:{primaryValue:key,data}}}};
+    d.body.append(el);
+    return el;
+  }
+  const valid=albumCell('track-101','track-101','101');
+  const mismatched=albumCell('track-202','track-202','203');
+  const other=albumCell('track-204','track-205','204');
+  const bridge=w[Symbol.for('neteasekr.details')];
+  await tick();
+  assert.deepEqual(Array.from(await bridge.next(null)),['101']);
+  bridge.next({'101':linkedSong});
+  assert.equal(valid.querySelector('a').textContent,linkedSong.album);
+  assert.equal(mismatched.textContent,'알 수 없는 앨범');
+  assert.equal(other.textContent,'알 수 없는 앨범');
+});
+
+function downloadFixture(t) {
+  const {w,d}=setup('');
+  t.after(()=>w.close());
+  const trackMap=new Map(),written=[];
+  const db={put(options){written.push(options);return 'saved'}};
+  const storage={addId3(options){return Promise.resolve({status:options.status??7})}};
+  const modules={m:{},c:{99:{exports:{Database:db,Storage:storage}}}};
+  w.webpackJsonp=[];
+  w.webpackJsonp.push=function(entry) {
+    entry[1][entry[2][0][0]](null,null,modules);
+    return Array.prototype.push.call(this,entry);
+  };
+  const store={getState:()=>({download:{trackMap}}),dispatch(a){return a}};
+  const bar=d.createElement('div');
+  bar.id='topArea';
+  bar.__reactFiber$test={memoizedProps:{value:{store}}};
+  d.body.append(bar);
+  function add(id){
+    const origin=Object.freeze({id,artists:[],album:{},privilege:{id,flag:10,maxDownBr:0}});
+    const row={id:'track-'+id,trackId:id,type:'track',detail:{...origin,privilege:{flag:10}},typeExtra:origin,
+      state:0,newRelativePath:'',relativePath:'',trackName:'undefined',albumId:'albumundefined'};
+    const task={origin,download:{state:0},offlineId:row.id};
+    trackMap.set(id,task);
+    return {row,task,origin};
+  }
+  const save=rows=>db.put({tableName:'offlineTrack',rows,retTrans:[]});
+  return {bridge:w[Symbol.for('neteasekr.details')],db,written,trackMap,add,save,storage};
+}
+const downloadData={...linkedSong,...coverInfo,position:1,disc:'01',duration:250498,albumArtists:[{id:'88',name:'앨범 참여자'}]};
+test('화면에 없는 다운로드도 저장 전 파일명과 태그 자료를 보완하고 권한 및 원본은 유지',async t=>{
+  const {add,save,written,bridge}=downloadFixture(t);
+  await tick();
+  const {row,task,origin}=add('101');
+  const result=save([row]);
+  assert.deepEqual(Array.from(await bridge.next(null)),['101']);
+  bridge.next({'101':downloadData});
+  assert.equal(await result,'saved');
+  const [copy]=written[0].rows;
+  assert.equal(copy.trackName,downloadData.name);
+  assert.equal(copy.albumName,downloadData.album);
+  assert.equal(copy.albumId,'album'+downloadData.albumId);
+  assert.equal(copy.artistName,downloadData.people[0].name);
+  assert.equal(copy.detail.privilege,row.detail.privilege);
+  assert.equal(copy.detail.position,1);
+  assert.equal(copy.detail.cd,'01');
+  assert.equal(copy.detail.album.picUrl,coverInfo.cover.split('?')[0]);
+  assert.equal(copy.detail.album.picId,'123');
+  assert.equal(copy.detail.album.artists[0].id,'88');
+  assert.equal(task.origin.privilege,origin.privilege);
+  assert.equal(task.origin.name,downloadData.name);
+  assert.equal(task.origin.duration,250498);
+  assert.equal(task.origin.artists.length,2);
+  assert.equal(origin.name,undefined);
+  assert.equal(row.trackName,'undefined');
+  assert.equal(written.length,1);
+});
+test('기존 파일과 로컬 곡, 불일치한 권한, 다른 저장 요청에는 개입하지 않는다',async t=>{
+  const {add,save,written,db}=downloadFixture(t);
+  await tick();
+  const rows=['10','11','12','13','14','15'].map(add);
+  rows[0].row.state=4;
+  rows[1].row.relativePath='/file.flac';
+  rows[2].row.type='voice';
+  rows[3].task.origin={...rows[3].origin,songType:1};
+  rows[4].row.detail.privilege.id='999';
+  rows[5].task.origin={...rows[5].origin,name:'곡',artists:[{name:'가수'}],album:{name:'앨범'}};
+  const originals=rows.map(x=>x.row);
+  assert.equal(save(originals),'saved');
+  assert.equal(written[0].rows,originals);
+  assert.equal(db.put({tableName:'dbTrack',rows:[add('16').row],retTrans:[]}),'saved');
+});
+test('취소 또는 조회 실패 시 다른 파일을 건드리지 않고 원래 저장 흐름 유지',async t=>{
+  const {add,save,written,bridge,trackMap}=downloadFixture(t);
+  await tick();
+  const x=add('100'),y=add('110');
+  const result=save([x.row,y.row]);
+  assert.deepEqual(Array.from(await bridge.next(null)),['100','110']);
+  trackMap.delete('100');
+  bridge.next({'100':downloadData});
+  assert.equal(await result,'saved');
+  assert.equal(x.task.origin,x.origin);
+  assert.equal(y.task.origin,y.origin);
+  assert.equal(written.length,1);
+  assert.equal(written[0].rows[1],y.row);
+});
+
+test('저장에 성공한 일반 FLAC만 전달하고 NCM, 암호화 작업, 권한 정보는 제외',async t=>{
+  const {add,storage,bridge}=downloadFixture(t);
+  await tick();
+  const {task}=add('123');
+  task.origin={...task.origin,name:'곡',artists:[{name:'가수'}],album:{id:'87',name:'앨범'},duration:35000};
+  const pending=bridge.next(null);
+  const options={id:'track-123-image',ext:{media_rel_path:'/가수 - 곡.flac'},comm:'private'};
+  await storage.addId3({...options,status:0,ext:{media_rel_path:'/fail.flac'}});
+  await storage.addId3({...options,id:'track-555-image'});
+  for (const ext of [
+    {encrypt:true,media_rel_path:'/곡.ncm'}, {media_rel_path:'/곡.NCM'},
+    {encrypt:true,media_rel_path:'/암호화.flac'}, {decrypt:true,media_rel_path:'/복호화.flac'}
+  ]) {
+    assert.deepEqual(await storage.addId3({...options,ext}),{status:7});
+  }
+  await storage.addId3(options);
+  const {completed}=await pending;
+  assert.equal(completed.path,options.ext.media_rel_path);
+  assert.equal(completed.id,'123');
+  assert.equal(completed.info.artists,'가수');
+  assert.equal(completed.info.album,'앨범');
+  assert.ok(!JSON.stringify(completed).match(/privilege|private|flag/));
 });

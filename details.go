@@ -29,13 +29,17 @@ func pageID(id json.Number) string {
 }
 
 type songDetails struct {
-	AlbumID  string      `json:"albumId,omitempty"`
-	People   []artistRef `json:"people,omitempty"`
-	Name     string      `json:"name"`
-	Artists  string      `json:"artists"`
-	Album    string      `json:"album"`
-	Duration int         `json:"duration"`
-	Cover    string      `json:"cover,omitempty"`
+	AlbumID      string      `json:"albumId,omitempty"`
+	People       []artistRef `json:"people,omitempty"`
+	Name         string      `json:"name"`
+	Artists      string      `json:"artists"`
+	Album        string      `json:"album"`
+	Duration     int         `json:"duration"`
+	Cover        string      `json:"cover,omitempty"`
+	Position     int         `json:"position,omitempty"`
+	Disc         string      `json:"disc,omitempty"`
+	PublishTime  int64       `json:"publishTime,omitempty"`
+	AlbumArtists []artistRef `json:"albumArtists,omitempty"`
 }
 
 var songID = regexp.MustCompile(`^[1-9][0-9]{0,14}$`)
@@ -94,19 +98,7 @@ func lookupSongs(client *http.Client, ids []string) map[string]songDetails {
 	endpoint := "https://music.163.com/api/song/detail/?ids=" + url.QueryEscape("["+strings.Join(unique, ",")+"]")
 	var body struct {
 		Code  int
-		Songs []struct {
-			ID      json.Number
-			Name    string
-			Artists []struct {
-				ID   json.Number
-				Name string
-			}
-			Album struct {
-				ID           json.Number
-				Name, PicURL string
-			}
-			Duration int
-		}
+		Songs []publicTrack
 	}
 	if !getMetadata(client, endpoint, &body) || body.Code != 200 {
 		return out
@@ -128,7 +120,21 @@ func lookupSongs(client *http.Client, ids []string) map[string]songDetails {
 		if len(artist) > 4096 || len(s.Album.Name) > 1024 {
 			continue
 		}
-		out[id] = songDetails{Name: s.Name, Artists: artist, Album: s.Album.Name, Duration: s.Duration, Cover: thumbnail(s.Album.PicURL), AlbumID: pageID(s.Album.ID), People: people}
+		var albumArtists []artistRef
+		for _, a := range s.Album.Artists {
+			if a.Name != "" && len(a.Name) <= 1024 && len(albumArtists) < 64 {
+				albumArtists = append(albumArtists, artistRef{pageID(a.ID), a.Name})
+			}
+		}
+		position := s.No
+		if position <= 0 {
+			position = s.Position
+		}
+		out[id] = songDetails{
+			Name: s.Name, Artists: artist, Album: s.Album.Name, Duration: s.Duration,
+			Cover: thumbnail(s.Album.PicURL), AlbumID: pageID(s.Album.ID), People: people,
+			Position: position, Disc: s.Disc, AlbumArtists: albumArtists, PublishTime: s.Album.PublishTime,
+		}
 	}
 	return out
 }
@@ -136,6 +142,9 @@ func lookupSongs(client *http.Client, ids []string) map[string]songDetails {
 // 한 번에 한 요청만 처리한다. 화면이 새 항목을 발견할 때까지 Promise가 대기한다.
 func serveDetails(c *websocket.Conn, client *http.Client) {
 	const bridge = "location.protocol==='orpheus:' && location.host==='orpheus' && window[Symbol.for('neteasekr.details')]"
+	jobs := make(chan completedTrack, 64)
+	go finishDownloads(jobs, client)
+	defer close(jobs)
 	var result any
 	for seq := 3; ; seq++ {
 		data, _ := json.Marshal(result)
@@ -148,6 +157,7 @@ func serveDetails(c *websocket.Conn, client *http.Client) {
 		}
 		var ids []string
 		var album albumRequest
+		var file struct{ Completed *completedTrack }
 		for {
 			var reply struct {
 				ID     int
@@ -163,6 +173,9 @@ func serveDetails(c *websocket.Conn, client *http.Client) {
 			}
 			if json.Unmarshal(reply.Result.Result.Value, &ids) != nil {
 				ids = nil
+				if json.Unmarshal(reply.Result.Result.Value, &file) != nil {
+					file.Completed = nil
+				}
 				if json.Unmarshal(reply.Result.Result.Value, &album) != nil {
 					album = albumRequest{}
 				}
@@ -170,6 +183,10 @@ func serveDetails(c *websocket.Conn, client *http.Client) {
 			break
 		}
 		result = nil
+		if file.Completed != nil {
+			jobs <- *file.Completed
+			continue
+		}
 		if album.AlbumID != "" {
 			result = lookupAlbum(client, album)
 		} else if len(ids) == 0 {

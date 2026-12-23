@@ -72,12 +72,12 @@ type publicAlbum struct {
 }
 
 type publicTrack struct {
-	ID                              json.Number
-	Name, Disc, CommentThreadID     string
-	Alias                           []string
-	Album                           publicAlbum
-	Duration, Position, Fee, Status int
-	Artists                         []publicArtist
+	ID                                  json.Number
+	Name, Disc, CommentThreadID         string
+	Alias                               []string
+	Album                               publicAlbum
+	Duration, Position, No, Fee, Status int
+	Artists                             []publicArtist
 }
 
 type albumRequest struct {

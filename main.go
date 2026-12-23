@@ -25,6 +25,9 @@ var dictionary string
 //go:embed ui/translate.js
 var translator string
 
+//go:embed ui/download.js
+var downloadScript string
+
 type page struct {
 	ID                   string
 	Type                 string
@@ -34,7 +37,7 @@ type page struct {
 
 func source() string {
 	data, _ := json.Marshal(dictionary)
-	return "(" + translator + ")(" + string(data) + ", " + detailsScript + ", " + albumScript + ")"
+	return "(" + translator + ")(" + string(data) + ", " + detailsScript + ", " + albumScript + ", " + downloadScript + ")"
 }
 
 // 버전별 폴더와 빌드 해시만 허용하고 로그인, 결제 및 외부 문서는 제외한다.

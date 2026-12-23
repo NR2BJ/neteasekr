@@ -1,32 +1,21 @@
-function albumFallback(fiberOf, lookup) {
+function albumFallback(fiberOf, lookup, loadedModules) {
   'use strict';
   const installed = new WeakSet();
   let getTracks;
   // 앱에 이미 로드된 조회 함수만 사용한다. 배포마다 달라지는 모듈 번호는 고정하지 않는다.
   function trackReader() {
     if (getTracks) return getTracks;
-    const chunks = window.webpackJsonp;
-    if (!Array.isArray(chunks) || chunks.push === Array.prototype.push) return;
-    const key = 'neteasekrAlbum' + Date.now();
-    let runtime;
-    const entry = [[],{[key]:(module,exports,require)=>{runtime=require}},[[key]]];
-    try {
-      chunks.push(entry);
-      if (!runtime?.m || !runtime.c) return;
-      for (const id of Object.keys(runtime.c)) {
-        const source = runtime.m[id]?.toString() || '';
-        if (!source.includes('/api/album/privilege')) continue;
-        const name = source.match(/(\w+)=Object\([\w.]+\)\(\{url:"\/api\/album\/privilege"/)?.[1];
-        if (!name) continue;
-        const match = Array.from(source.matchAll(/\.d\(\w+,"(\w+)",\(function\(\)\{return (\w+)\}\)\)/g))
-          .find(m=>m[2]===name);
-        const fn = match && runtime.c[id].exports[match[1]];
-        if (typeof fn === 'function') return getTracks = fn;
-      }
-    } finally {
-      if (chunks[chunks.length-1]===entry) chunks.pop();
-      if (runtime?.m) delete runtime.m[key];
-      if (runtime?.c) delete runtime.c[key];
+    const runtime = loadedModules();
+    if (!runtime) return;
+    for (const id of Object.keys(runtime.c)) {
+      const source = runtime.m[id]?.toString() || '';
+      if (!source.includes('/api/album/privilege')) continue;
+      const name = source.match(/(\w+)=Object\([\w.]+\)\(\{url:"\/api\/album\/privilege"/)?.[1];
+      if (!name) continue;
+      const match = Array.from(source.matchAll(/\.d\(\w+,"(\w+)",\(function\(\)\{return (\w+)\}\)\)/g))
+        .find(m=>m[2]===name);
+      const fn = match && runtime.c[id].exports[match[1]];
+      if (typeof fn === 'function') return getTracks = fn;
     }
   }
   async function albumTracks(id) {
@@ -104,7 +93,7 @@ function albumFallback(fiberOf, lookup) {
       const store = props?.value?.store || props?.store;
       if (store?.getState && store?.dispatch) {
         connect(store);
-        return;
+        return store;
       }
     }
   };

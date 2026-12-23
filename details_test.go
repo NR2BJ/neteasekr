@@ -92,3 +92,14 @@ func TestPublicSongDetails(t *testing.T) {
 	}
 	t.Logf("요청 %d곡, 수신 %d곡", len(ids), len(songs))
 }
+
+func TestDownloadMetadata(t *testing.T) {
+	body := `{"code":200,"songs":[{"id":101,"name":"제목","artists":[{"id":12,"name":"참여자"}],"duration":123000,"no":3,"position":0,"disc":"01","album":{"id":22,"name":"앨범","artists":[{"id":31,"name":"그룹"}],"picUrl":"https://p2.music.126.net/abc/1234.jpg"}}]}`
+	c := &http.Client{Transport: songTransport(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	s := lookupSongs(c, []string{"101"})["101"]
+	if s.Position != 3 || s.Disc != "01" || s.AlbumID != "22" || len(s.AlbumArtists) != 1 || s.AlbumArtists[0].Name != "그룹" || s.People[0].ID != "12" {
+		t.Fatal(s)
+	}
+}
