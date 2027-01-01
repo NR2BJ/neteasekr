@@ -89,10 +89,14 @@ func listPages(port string) ([]page, error) {
 	return pages, nil
 }
 
+// Windows 3.1.46의 CEF 91은 분할된 WebSocket 메시지를 받으면 연결을 끊는다.
+// JSON으로 인코딩한 번역 명령 전체가 한 프레임에 들어가야 한다.
+const devtoolsWriteBuffer = 256 << 10
+
 func apply(endpoint string) (*websocket.Conn, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	dialer := websocket.Dialer{}
+	dialer := websocket.Dialer{WriteBufferSize: devtoolsWriteBuffer}
 	c, _, err := dialer.DialContext(ctx, endpoint, nil)
 	if err != nil {
 		return nil, err

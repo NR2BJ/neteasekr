@@ -38,6 +38,11 @@ func TestApply(t *testing.T) {
 				return
 			}
 			defer c.Close()
+			// Windows에서 마지막 응답을 읽기 전에 테스트 서버가 소켓을 닫지 않도록 기다린다.
+			defer func() {
+				c.SetReadDeadline(time.Now().Add(5 * time.Second))
+				c.ReadMessage()
+			}()
 			for i, method := range []string{"Page.addScriptToEvaluateOnNewDocument", "Runtime.evaluate"} {
 				var req struct {
 					ID     int
@@ -54,6 +59,11 @@ func TestApply(t *testing.T) {
 				key := []string{"source", "expression"}[i]
 				if req.Params[key] != source() {
 					t.Error("번역 본문 불일치")
+				}
+				encoded, err := json.Marshal(map[string]any{"id": req.ID, "method": req.Method, "params": req.Params})
+				// WriteJSON appends a newline. CEF 91 requires one frame.
+				if err != nil || len(encoded)+1 > devtoolsWriteBuffer {
+					t.Errorf("%s: %d bytes exceed single-frame budget (%d): %v", method, len(encoded)+1, devtoolsWriteBuffer, err)
 				}
 				c.WriteJSON(map[string]any{"method": "Page.frameNavigated"})
 				if failure && i == 1 {
@@ -120,6 +130,12 @@ func TestMonitorReattaches(t *testing.T) {
 				t.Error(err)
 				return
 			}
+		}
+		// 두 번째 응답까지 받은 실행기가 곡 정보 요청을 시작하면 연결을 끊는다.
+		c.SetReadDeadline(time.Now().Add(5 * time.Second))
+		if _, _, err := c.ReadMessage(); err != nil {
+			t.Error(err)
+			return
 		}
 		applied <- r.URL.Path
 		if r.URL.Path == "/devtools/page/A" {

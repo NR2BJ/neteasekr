@@ -9,7 +9,9 @@
 | 운영체제 | 최신 버전 다운로드 | 확인한 범위 |
 | --- | --- | --- |
 | macOS · Apple Silicon | [Mac용 ZIP](https://github.com/NR2BJ/neteasekr/releases/latest/download/NetEaseMusic-KO-macOS-arm64.zip) | Mac용 넷이즈 3.1.15에서 화면 동작 확인 |
-| Windows · x64 | [Windows용 ZIP](https://github.com/NR2BJ/neteasekr/releases/latest/download/NetEaseMusic-KO-Windows-x64.zip) | 빌드 및 압축 파일 확인, 실제 Windows 실행 미확인 |
+| Windows · x64 | [Windows용 ZIP](https://github.com/NR2BJ/neteasekr/releases/latest/download/NetEaseMusic-KO-Windows-x64.zip) | Windows용 넷이즈 3.1.46.205697에서 실행 및 메인 메뉴 6개 한국어 표시 확인 |
+
+Windows용 실행기 0.8.1에서 넷이즈 창에 연결한 뒤 번역 적용에 실패하던 문제를 수정했습니다. Mac용 실행기는 0.8.0과 동일합니다.
 
 실행 중에는 이 컴퓨터에서만 접근할 수 있는 디버깅 포트가 열립니다. [적용 범위와 주의점](#적용-범위와-주의점)을 먼저 읽어 주세요.
 
@@ -76,13 +78,26 @@
 
 ## 적용 범위와 주의점
 
-- Mac용 3.1.15의 화면과 내장 문구를 기준으로 번역했습니다. Windows x64판은 같은 번역 사전과 연결 방식을 사용하며 실제 Windows 앱에서의 동작은 확인하지 못했습니다. 앱이 로컬 디버깅을 지원하고 내부 화면 경로가 맞아야 합니다.
+- Mac용 3.1.15의 화면과 내장 문구를 기준으로 번역했습니다. Windows 3.1.46.205697에서 번역 메시지를 나눠 보내면 연결이 끊어지는 문제가 있어 수정 빌드에서는 한 프레임으로 전송합니다. 앱이 로컬 디버깅을 지원하고 내부 화면 경로가 맞아야 합니다.
 - 운영체제 메뉴와 시스템 대화상자, 이미지에 포함된 글자, 외부 페이지, 새로 추가된 행사나 사전에 없는 문구는 원문이 남을 수 있습니다. 다른 버전이나 화면에서는 메뉴와 같은 짧은 문구가 잘못 번역될 수 있습니다.
 - 실행기는 원본 앱 파일과 좋아요 목록, 재생 권한을 변경하지 않습니다. 0.7.0부터 새 다운로드 기록에는 보완한 곡 정보가 저장될 수 있습니다.
 - 한국어 실행 중에는 넷이즈 뮤직의 CEF 디버깅 포트가 이 컴퓨터의 127.0.0.1에 열립니다. 같은 기기의 다른 프로그램도 이 포트로 앱 화면에 접근할 수 있습니다. 신뢰하는 개인 기기에서만 사용하세요. 넷이즈 뮤직을 완전히 종료하면 포트가 닫힙니다.
 - Mac판은 로컬 임시 서명으로 빌드했습니다. Windows판은 코드 서명이 없습니다. 별도 관리자 권한이나 시작 프로그램 등록은 필요하지 않습니다.
 
 ## 개발
+
+Windows x64에서는 Go 1.25 이상으로 `go build -trimpath -ldflags "-s -w -H=windowsgui" -o dist/NetEaseMusic-KO.exe .`를 실행합니다. 수정 빌드로 넷이즈를 열고 메인 메뉴가 보이는 상태에서 다음 PowerShell 명령으로 한국어 메뉴와 번역 감시 기능을 확인할 수 있습니다. 실행 중인 앱의 내부 화면에서 지정된 메뉴만 검사합니다.
+
+```powershell
+$app = Get-CimInstance Win32_Process -Filter "Name='cloudmusic.exe'" |
+    Where-Object { $_.CommandLine -notmatch '--type=' -and $_.CommandLine -match '--remote-debugging-port=' } |
+    Select-Object -First 1
+if ($app.CommandLine -match '--remote-debugging-port=(\d+)') {
+    $env:NETEASEKR_TEST_PORT = $Matches[1]
+    try { go test -count=1 -v -run TestWindowsLiveTranslation . }
+    finally { Remove-Item Env:NETEASEKR_TEST_PORT }
+} else { throw '한국어 실행기로 넷이즈를 먼저 열어 주세요.' }
+```
 
 Go 1.25 이상과 Xcode 명령줄 도구가 설치된 Mac에서 `./build.sh`를 실행하면 현재 Mac 기종용 앱과 Windows x64 실행 파일, 배포용 ZIP 두 개와 `SHA256SUMS.txt`가 `dist` 폴더에 생성됩니다. 번역은 `ui/ko.txt`에 한 줄씩 `원문=번역`으로 추가하고 다시 빌드합니다. 문맥별 번역과 동적 화면 처리는 `ui/translate.js`에서 관리합니다. 누락된 곡의 식별과 표시는 `ui/details.js`, 공개 정보 조회는 `details.go`에서 처리합니다. 다운로드 대기열 처리는 `ui/download.js`, 저장 후 태그 보완은 `filetags.go`와 `flac.go`, 앨범 화면 보완은 `ui/album.js`와 `album.go`에서 처리합니다.
 
