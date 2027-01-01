@@ -1,0 +1,37 @@
+name: Publish Windows fix 0.8.1
+on:
+  push:
+    branches: [release/windows-0.8.1]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: bf33f577f58a26208fa9a5416e70d988e7283fef
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Build and verify both downloads
+        run: |
+          set -eu
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags="-s -w -H=windowsgui" -o NetEaseMusic-KO.exe .
+          echo 'a4a5f54dcde5a7cca2664a4467423e18ccb56df88226c5d7724fc93c9bc22471  NetEaseMusic-KO.exe' | sha256sum -c -
+          zip -Xq NetEaseMusic-KO-Windows-x64.zip NetEaseMusic-KO.exe README.md THIRD-PARTY-NOTICES.txt
+          curl --fail -LsS --retry 3 -O https://github.com/NR2BJ/neteasekr/releases/download/v0.8.0/NetEaseMusic-KO-macOS-arm64.zip
+          echo 'a06fd83abb3ba9f47b8d32dac69928b89f952ee8cc186b996aabd09c66f95d2e  NetEaseMusic-KO-macOS-arm64.zip' | sha256sum -c -
+          sha256sum NetEaseMusic-KO-*.zip > SHA256SUMS.txt
+      - name: Publish v0.8.1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v0.8.1 NetEaseMusic-KO-*.zip SHA256SUMS.txt --repo NR2BJ/neteasekr --target bf33f577f58a26208fa9a5416e70d988e7283fef --title '넷이즈 뮤직 한국어 실행기 v0.8.1 · Windows 연결 오류 수정' --notes 'Windows에서 넷이즈 창에 연결한 뒤 번역 적용에 실패하던 문제를 수정했습니다. 넷이즈 3.1.46.205697에서 실행과 메인 메뉴 6개의 한국어 표시를 확인했습니다.
+
+          Windows에서는 시스템 트레이에서 넷이즈를 완전히 종료한 뒤 새 ZIP의 NetEaseMusic-KO.exe를 실행하세요.
+
+          macOS용 ZIP은 v0.8.0과 동일합니다.'
