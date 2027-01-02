@@ -1,0 +1,40 @@
+name: Publish Windows fix 0.8.2
+on:
+  push:
+    branches: [release/windows-0.8.2]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 03038aebc29a83be189077017782822be8e20861
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Build and verify both downloads
+        run: |
+          set -eu
+          node --test test/exit.test.mjs
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags="-s -w -H=windowsgui" -o NetEaseMusic-KO.exe .
+          echo '85be6d77a0dea3e8507bbecbfa4766697e946bcaef58b673b11ba1da69fcc733  NetEaseMusic-KO.exe' | sha256sum -c -
+          zip -Xq NetEaseMusic-KO-Windows-x64.zip NetEaseMusic-KO.exe README.md THIRD-PARTY-NOTICES.txt
+          curl --fail -LsS --retry 3 -O https://github.com/NR2BJ/neteasekr/releases/download/v0.8.0/NetEaseMusic-KO-macOS-arm64.zip
+          echo 'a06fd83abb3ba9f47b8d32dac69928b89f952ee8cc186b996aabd09c66f95d2e  NetEaseMusic-KO-macOS-arm64.zip' | sha256sum -c -
+          sha256sum NetEaseMusic-KO-*.zip > SHA256SUMS.txt
+      - name: Publish v0.8.2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v0.8.2 NetEaseMusic-KO-*.zip SHA256SUMS.txt --repo NR2BJ/neteasekr --target 03038aebc29a83be189077017782822be8e20861 --title '넷이즈 뮤직 한국어 실행기 v0.8.2 · Windows X 버튼 종료 복구' --notes '설정 → 시스템 → 기본 창을 닫을 때에서 **앱 종료**를 선택하고 메인 창의 X를 눌렀을 때만 종료 복구가 작동합니다. 창과 보조 화면 프로세스가 사라진 뒤 같은 교착 상태가 350ms 이상 반복 확인되면 실행기가 직접 연 넷이즈 본체만 강제 종료합니다. 저장 중인 작업은 먼저 완료해 주세요.
+
+          **시스템 트레이로 최소화**를 선택하면 앱이 그대로 실행됩니다. Windows용 넷이즈 3.1.46.205697에서 두 설정을 확인했습니다.
+
+          Windows에서는 시스템 트레이에서 넷이즈를 완전히 종료한 뒤 새 ZIP의 NetEaseMusic-KO.exe를 실행하세요.
+
+          macOS용 ZIP은 v0.8.0과 동일합니다.'
