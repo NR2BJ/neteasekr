@@ -149,7 +149,7 @@ func TestMonitorReattaches(t *testing.T) {
 	_, port, _ := net.SplitHostPort(server.Listener.Addr().String())
 	done := make(chan outcome, 1)
 	go func() {
-		action, err := monitor(port, nil, reopen.Load)
+		action, err := monitor(port, nil, reopen.Load, &exitGuard{})
 		if err != nil {
 			t.Error(err)
 		}

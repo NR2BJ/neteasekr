@@ -101,7 +101,7 @@ func validPath(path string) string {
 	}
 	return ""
 }
-func startClient(args []string) error {
+func startClient(args []string, guard *exitGuard) error {
 	path := locate()
 	if path == "" {
 		return errors.New("설치한 넷이즈 뮤직의 cloudmusic.exe 파일을 한국어 실행기 위로 끌어 놓아 주세요.")
@@ -111,7 +111,10 @@ func startClient(args []string) error {
 	if err := cmd.Start(); err != nil {
 		return errors.New("넷이즈 뮤직을 실행할 수 없습니다. 설치 경로를 확인해 주세요.")
 	}
-	return cmd.Process.Release()
+	if !guard.attach(cmd.Process) {
+		return cmd.Process.Release()
+	}
+	return nil
 }
 
 func main() { worker() }

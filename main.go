@@ -152,20 +152,61 @@ func apply(endpoint string) (*websocket.Conn, error) {
 	return c, nil
 }
 
+// Only Windows x64 supplies an exit guard. The normal update path stays active
+// unless we observe a recent X click with the app's exit option selected.
+type exitGuard struct {
+	watch   func(string) func()
+	clicks  chan time.Time
+	check   func(bool) bool
+	release func()
+}
+
+type exitRequest struct {
+	clicked      time.Time
+	disconnected bool
+}
+
+// The click expires if the user cancels a prompt. Once the app starts closing,
+// allow the deadlock to surface during the usual reconnect window.
+func (r *exitRequest) active(now time.Time, reached bool) bool {
+	if r.clicked.IsZero() {
+		return false
+	}
+	elapsed := now.Sub(r.clicked)
+	if elapsed < 0 || elapsed >= reconnectWindow || (!r.disconnected && elapsed >= 4*time.Second) || (r.disconnected && reached) {
+		*r = exitRequest{}
+		return false
+	}
+	r.disconnected = !reached
+	return true
+}
+
 func session(original os.FileInfo) (outcome, error) {
+	var guard exitGuard
 	l, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return stop, errors.New("로컬 연결을 준비할 수 없습니다.")
 	}
 	port := strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
 	l.Close()
-	if err := startClient([]string{"--remote-debugging-address=127.0.0.1", "--remote-debugging-port=" + port}); err != nil {
+	if err := startClient([]string{"--remote-debugging-address=127.0.0.1", "--remote-debugging-port=" + port}, &guard); err != nil {
 		return stop, err
 	}
-	return monitor(port, original, reopenRequested)
+	if guard.release != nil {
+		defer guard.release()
+	}
+	return monitor(port, original, reopenRequested, &guard)
 }
 
-func monitor(port string, original os.FileInfo, reopen func() bool) (outcome, error) {
+func monitor(port string, original os.FileInfo, reopen func() bool, guard *exitGuard) (outcome, error) {
+	var request exitRequest
+	var watchedID string
+	var unwatch func()
+	defer func() {
+		if unwatch != nil {
+			unwatch()
+		}
+	}()
 	active := map[string]*websocket.Conn{}
 	disconnected := make(chan string, 16)
 	done := make(chan struct{})
@@ -192,6 +233,9 @@ func monitor(port string, original os.FileInfo, reopen func() bool) (outcome, er
 					continue
 				}
 				active[p.ID] = c
+				if mainView && guard.watch != nil && unwatch == nil {
+					watchedID, unwatch = p.ID, guard.watch(endpoint)
+				}
 				go func(id string, conn *websocket.Conn) {
 					defer conn.Close()
 					serveDetails(conn, publicClient)
@@ -208,6 +252,13 @@ func monitor(port string, original os.FileInfo, reopen func() bool) (outcome, er
 		}
 		now := time.Now()
 		status := observation{connected: connected, reached: err == nil, recognized: recognized, reopened: reopen()}
+		fast := request.active(now, status.reached)
+		if guard.check != nil && state.ready && fast && !status.reached {
+			current, statErr := os.Stat(locate())
+			if guard.check(statErr == nil && original != nil && !replaced(original, current)) {
+				return stop, nil
+			}
+		}
 		if !connected && !state.lostSince.IsZero() && now.Sub(state.lostSince) >= reconnectWindow {
 			current, _ := os.Stat(locate())
 			status.changed = replaced(original, current)
@@ -220,14 +271,23 @@ func monitor(port string, original os.FileInfo, reopen func() bool) (outcome, er
 			return action, nil
 		}
 		delay := 200 * time.Millisecond
-		if connected {
+		if fast {
+			delay = 100 * time.Millisecond
+		} else if connected {
 			delay = 4 * time.Second
 		} else if state.ready {
 			delay = 500 * time.Millisecond
 		}
 		select {
+		case click := <-guard.clicks:
+			guard.check(false)
+			request = exitRequest{clicked: click}
 		case id := <-disconnected:
 			delete(active, id)
+			if id == watchedID && unwatch != nil {
+				unwatch()
+				unwatch = nil
+			}
 		case <-time.After(delay):
 		}
 	}

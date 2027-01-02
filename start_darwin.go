@@ -37,7 +37,7 @@ func dialog(s string, retry bool) bool {
 func report(s string)        { dialog(s, false) }
 func askRetry(s string) bool { return dialog(s, true) }
 
-func startClient(args []string) error {
+func startClient(args []string, _ *exitGuard) error {
 	if exec.Command("/usr/bin/open", append([]string{"-b", "com.netease.163music", "--args"}, args...)...).Run() != nil {
 		return errors.New("넷이즈 뮤직을 열 수 없습니다. Mac용 3.x 앱이 설치되어 있는지 확인해 주세요.")
 	}
